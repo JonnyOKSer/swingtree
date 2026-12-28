@@ -25,6 +25,7 @@ import { getPool } from "./db.js";
 import { evaluateCronHealth, type CronStatus } from "./watchdog-rules.js";
 import { getAdminSession } from "./auth-utils.js";
 import { readJson, asRecord } from "./http-json.js";
+import { checkLocalFeedHealth } from "./api-tennis-circuit.js";
 
 // PAUSED Dec 2026 — restore for January 2027 bring-up:
 // import type { Handler, Config } from "@netlify/functions";
@@ -395,6 +396,56 @@ export const handler: Handler = async (event: HandlerEvent) => {
     };
   }
 
+  // Step 1b: Local draw/results freshness and api-tennis circuit.
+  // Railway /cron/status can look healthy while Netlify's own draw feed is
+  // dead — that is how 2,357 empty syncs went unreported.
+  console.log("\n[1b] Checking local draw-feed freshness...");
+  const feedResult = await checkLocalFeedHealth(getPool());
+  results.checks = { ...results.checks as object, draw_feed: feedResult };
+  console.log(`  ${feedResult.healthy ? "✓" : "✗"} ${feedResult.message}`);
+
+  if (!feedResult.healthy) {
+    results.overall_healthy = false;
+    const billingOpen =
+      feedResult.status === "billing_error" ||
+      feedResult.details.circuit.last_status === "billing_error" ||
+      feedResult.details.circuit.last_status === "auth_error";
+
+    // Billing/auth circuit: do not burn Railway recovery retries.
+    if (billingOpen) {
+      state.consecutive_failures += 1;
+      if (state.consecutive_failures === 1 || state.consecutive_failures % 3 === 0) {
+        await sendDiscordAlert(
+          "api-tennis circuit open",
+          `${feedResult.message}\n\n**Status:** ${feedResult.status}\n**Failures:** ${state.consecutive_failures} consecutive`,
+          0xff0000
+        );
+        (results.actions as string[]).push("sent_feed_alert");
+      }
+
+      await updateWatchdogState({
+        consecutive_failures: state.consecutive_failures,
+        last_alert: new Date().toISOString(),
+        last_check: new Date().toISOString()
+      });
+
+      return {
+        statusCode: 503,
+        headers,
+        body: JSON.stringify(results)
+      };
+    }
+
+    if (state.consecutive_failures === 0 || (state.consecutive_failures + 1) % 3 === 0) {
+      await sendDiscordAlert(
+        "Draw feed stale",
+        `${feedResult.message}\n\n**Status:** ${feedResult.status}`,
+        0xff0000
+      );
+      (results.actions as string[]).push("sent_feed_alert");
+    }
+  }
+
   // Step 2: Check prediction status
   console.log("\n[2/4] Checking prediction status...");
   const predResult = await checkPredictionStatus();
@@ -409,7 +460,7 @@ export const handler: Handler = async (event: HandlerEvent) => {
 
   // Step 4: Determine if recovery is needed
   // Trigger recovery if predictions are missing OR crons are stale
-  const needsRecovery = !predResult.healthy || !cronResult.healthy;
+  const needsRecovery = !predResult.healthy || !cronResult.healthy || !feedResult.healthy;
 
   if (needsRecovery) {
     results.overall_healthy = false;

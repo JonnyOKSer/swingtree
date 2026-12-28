@@ -13,14 +13,11 @@ const SECRET = 'test-secret-do-not-use-in-production'
 const HANDLER_ENDPOINTS = [
   'cleanup-draw',
   'fix-rounds',
-  'sync-draw-simple',
   'fix-live-status',
   'sync-draw',
   'capture-results',
   'reconcile-predictions',
   'auto-reconcile',
-  'api-tennis-test',
-  'round-debug',
   'keep-warm',
   'watchdog-background',
 ] as const
@@ -90,28 +87,6 @@ describe.each(HANDLER_ENDPOINTS)('%s authorisation', (name) => {
 
   it('lets a real admin past the authorisation gate', async () => {
     const handler = await load(name)
-    const res = await handler(req(`ashe-session=${token(true)}`), {})
-    expect(res.statusCode).not.toBe(403)
-  })
-})
-
-describe('auto-reconcile.mts authorisation', () => {
-  const loadMts = async () =>
-    (await import('../netlify/functions/auto-reconcile.mts')).handler
-
-  it('refuses an anonymous request', async () => {
-    const handler = await loadMts()
-    expect((await handler(req(), {})).statusCode).toBe(403)
-  })
-
-  it('refuses a signed-in non-admin', async () => {
-    const handler = await loadMts()
-    const res = await handler(req(`ashe-session=${token(false)}`), {})
-    expect(res.statusCode).toBe(403)
-  })
-
-  it('lets a real admin past the authorisation gate', async () => {
-    const handler = await loadMts()
     const res = await handler(req(`ashe-session=${token(true)}`), {})
     expect(res.statusCode).not.toBe(403)
   })

@@ -4,6 +4,7 @@ import { getPool } from './db'
 import { getAdminSession } from './auth-utils.js'
 import { readJson } from './http-json.js'
 import type { EspnScoreboard } from './espn-types.js'
+import { foldAccents } from './tournament-utils.js'
 
 /** The slice of ESPN's scoreboard payload this function actually reads. */
 interface EspnCompetitor {
@@ -36,10 +37,24 @@ const CHINESE_SURNAMES = new Set([
   'lu', 'han', 'shi', 'bai', 'xie', 'zeng', 'shen', 'qiu', 'wen', 'li'
 ])
 
+function foldPlayerName(name: string): string {
+  return foldAccents(name)
+    .toLowerCase()
+    .trim()
+    .replace(/\s*\([^)]*\)/g, '')
+    .replace(/\s+(jr|sr|iii|ii)\.?$/i, '')
+    .replace(/\./g, '')
+    .replace(/-/g, ' ')
+}
+
+function playerPairKey(a: string, b: string): string {
+  return [foldPlayerName(a), foldPlayerName(b)].sort().join('|')
+}
+
 // Extract last name for fuzzy matching (handles "D. Shnaider", "Zheng Qinwen", etc.)
 function getLastName(name: string): string {
   if (!name) return ''
-  const clean = name.toLowerCase().trim().replace(/\./g, '').replace(/-/g, ' ')
+  const clean = foldPlayerName(name)
   const parts = clean.split(' ').filter(p => p.length > 0)
   if (parts.length === 0) return ''
   if (parts.length === 1) return parts[0]
@@ -90,7 +105,7 @@ async function fetchESPNCompletedMatches(tour: 'ATP' | 'WTA'): Promise<Map<strin
             const score = comp.status?.displayName || ''
 
             // Create normalized key for lookup (exact match)
-            const key = [winnerName.toLowerCase(), loserName.toLowerCase()].sort().join('|')
+            const key = playerPairKey(winnerName, loserName)
             results.set(key, { winner: winnerName, loser: loserName, score })
 
             // Also add last-name key for fuzzy matching
@@ -123,7 +138,7 @@ async function fetchMatchResults(pool: Pool, cutoffDate: Date): Promise<Map<stri
     `, [cutoffDate.toISOString().split('T')[0]])
 
     for (const row of resultRows.rows) {
-      const key = [row.player_1_name.toLowerCase(), row.player_2_name.toLowerCase()].sort().join('|')
+      const key = playerPairKey(row.player_1_name, row.player_2_name)
       if (!results.has(key)) {
         results.set(key, { winner: row.winner_name, loser: row.loser_name, score: row.final_result || '' })
       }
@@ -161,7 +176,7 @@ async function fetchDrawMatchesCompleted(pool: Pool, cutoffDate: Date): Promise<
       const loser = row.player_1_name === winner ? row.player_2_name : row.player_1_name
       const score = row.final_result || ''
 
-      const key = [row.player_1_name.toLowerCase(), row.player_2_name.toLowerCase()].sort().join('|')
+      const key = playerPairKey(row.player_1_name, row.player_2_name)
       if (!results.has(key)) {
         results.set(key, { winner, loser, score })
       }
@@ -249,6 +264,7 @@ const handler: Handler = async (event: HandlerEvent, _context: HandlerContext) =
       WHERE prediction_date >= $1
         AND reconciled_at IS NULL
         AND actual_winner IS NULL
+        AND COALESCE(confidence_tier, '') != 'VOID'
     `, [cutoffDate.toISOString().split('T')[0]])
 
     console.log(`[auto-reconcile] Found ${pendingResult.rows.length} unreconciled predictions`)
@@ -259,7 +275,7 @@ const handler: Handler = async (event: HandlerEvent, _context: HandlerContext) =
 
     for (const pred of pendingResult.rows) {
       // Try exact match first
-      const exactKey = [pred.player_a.toLowerCase(), pred.player_b.toLowerCase()].sort().join('|')
+      const exactKey = playerPairKey(pred.player_a, pred.player_b)
       let result = allResults.get(exactKey)
 
       // Fallback to last-name matching (handles "D. Shnaider" vs "Diana Shnaider")
