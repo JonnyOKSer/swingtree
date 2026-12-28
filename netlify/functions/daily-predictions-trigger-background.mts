@@ -12,11 +12,11 @@
  * getting cut off at 26s.
  */
 
-import type { Config } from "@netlify/functions";
-
-export const config: Config = {
-  schedule: "0 9 * * *", // 09:00 UTC every day
-};
+// PAUSED Dec 2026 — restore for January 2027 bring-up:
+// import type { Config } from "@netlify/functions";
+// export const config: Config = {
+//   schedule: "0 9 * * *", // 09:00 UTC every day
+// };
 
 const TENNIS_ORACLE_URL =
   process.env.TENNIS_ORACLE_URL || "https://agent-production-765b.up.railway.app";

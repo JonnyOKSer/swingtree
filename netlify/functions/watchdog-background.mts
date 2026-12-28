@@ -20,15 +20,17 @@
  * 5. Track consecutive failures and escalate after 3
  */
 
-import type { Handler, Config } from "@netlify/functions";
+import type { Handler } from "@netlify/functions";
 import { getPool } from "./db.js";
 import { evaluateCronHealth, type CronStatus } from "./watchdog-rules.js";
 
+// PAUSED Dec 2026 — restore for January 2027 bring-up:
+// import type { Handler, Config } from "@netlify/functions";
 // Extend function timeout to handle Railway cold starts (can take 40+ seconds)
-export const config: Config = {
-  schedule: "*/30 * * * *", // Every 30 minutes (also in netlify.toml)
-  // Background functions can run up to 15 minutes
-};
+// export const config: Config = {
+//   schedule: "*/30 * * * *", // Every 30 minutes (also in netlify.toml)
+//   // Background functions can run up to 15 minutes
+// };
 
 // Configuration
 const TENNIS_ORACLE_URL = process.env.TENNIS_ORACLE_URL || "https://agent-production-765b.up.railway.app";

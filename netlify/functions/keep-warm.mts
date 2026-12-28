@@ -8,11 +8,13 @@
  * This function keeps Railway warm by pinging it regularly.
  */
 
-import type { Handler, Config } from "@netlify/functions";
+import type { Handler } from "@netlify/functions";
 
-export const config: Config = {
-  schedule: "*/10 * * * *" // Every 10 minutes
-};
+// PAUSED Dec 2026 — restore for January 2027 bring-up:
+// import type { Handler, Config } from "@netlify/functions";
+// export const config: Config = {
+//   schedule: "*/10 * * * *" // Every 10 minutes
+// };
 
 const TENNIS_ORACLE_URL = process.env.TENNIS_ORACLE_URL || "https://agent-production-765b.up.railway.app";
 
