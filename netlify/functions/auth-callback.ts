@@ -11,6 +11,7 @@ import {
   SessionPayload
 } from './auth-utils.js'
 import { getPool } from './db.js'
+import { readJson } from './http-json.js'
 
 interface GoogleTokenResponse {
   access_token: string
@@ -123,7 +124,7 @@ export const handler: Handler = async (event: HandlerEvent, _context: HandlerCon
       }
     }
 
-    const tokens: GoogleTokenResponse = await tokenResponse.json()
+    const tokens = await readJson<GoogleTokenResponse>(tokenResponse)
 
     // Fetch user info from Google
     const userInfoResponse = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
@@ -139,7 +140,7 @@ export const handler: Handler = async (event: HandlerEvent, _context: HandlerCon
       }
     }
 
-    const googleUser: GoogleUserInfo = await userInfoResponse.json()
+    const googleUser = await readJson<GoogleUserInfo>(userInfoResponse)
 
     // Check for pending access code
     let pendingCodeData: { code: string; tier: string } | null = null

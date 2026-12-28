@@ -1,6 +1,9 @@
 import type { Handler, HandlerEvent, HandlerContext } from '@netlify/functions'
 import type { Pool } from 'pg'
 import { getPool } from './db'
+import { getAdminSession } from './auth-utils.js'
+import { readJson } from './http-json.js'
+import type { EspnScoreboard } from './espn-types.js'
 
 /** The slice of ESPN's scoreboard payload this function actually reads. */
 interface EspnCompetitor {
@@ -67,7 +70,7 @@ async function fetchESPNCompletedMatches(tour: 'ATP' | 'WTA'): Promise<Map<strin
     const response = await fetch(url)
     if (!response.ok) return results
 
-    const data = await response.json()
+    const data = await readJson<EspnScoreboard>(response)
 
     for (const event of data.events || []) {
       for (const grouping of event.groupings || []) {
@@ -199,10 +202,18 @@ function extractFirstSetScore(score: string, winner: string, loser: string): { f
   }
 }
 
-const handler: Handler = async (_event: HandlerEvent, _context: HandlerContext) => {
+const handler: Handler = async (event: HandlerEvent, _context: HandlerContext) => {
   const headers = {
     'Access-Control-Allow-Origin': '*',
     'Content-Type': 'application/json'
+  }
+
+  if (!getAdminSession(event.headers.cookie)) {
+    return {
+      statusCode: 403,
+      headers,
+      body: JSON.stringify({ error: 'Admin access required' })
+    }
   }
 
   console.log('[auto-reconcile] Starting scheduled reconciliation...')

@@ -20,6 +20,9 @@ import {
   formatDate,
   getTournamentDateRange
 } from "./draw-utils";
+import { getAdminSession } from "./auth-utils.js";
+import { readJson } from "./http-json.js";
+import type { ApiTennisResponse } from "./api-tennis-types.js";
 
 // ============================================================================
 // Types
@@ -77,7 +80,7 @@ async function fetchFixtures(params: {
   }
 
   const response = await fetch(url.toString());
-  const data = await response.json();
+  const data = await readJson<ApiTennisResponse<ApiTennisFixture[]>>(response);
 
   if (data.error === "1" || data.error === 1) {
     throw new Error(`API Tennis error: ${JSON.stringify(data.result)}`);
@@ -298,7 +301,7 @@ async function resolveOrphanedPrediction(
     RETURNING id
   `, [matchKey, tournamentKey, roundNormalized, playerKey1, playerKey2]);
 
-  return result.rowCount > 0;
+  return (result.rowCount ?? 0) > 0;
 }
 
 // ============================================================================
@@ -314,6 +317,14 @@ const handler: Handler = async (event: HandlerEvent) => {
 
   if (event.httpMethod === "OPTIONS") {
     return { statusCode: 200, headers, body: "" };
+  }
+
+  if (!getAdminSession(event.headers.cookie)) {
+    return {
+      statusCode: 403,
+      headers,
+      body: JSON.stringify({ error: "Admin access required" })
+    };
   }
 
   console.log(`[sync-draw] Starting sync at ${new Date().toISOString()}`);

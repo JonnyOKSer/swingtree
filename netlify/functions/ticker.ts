@@ -206,11 +206,13 @@ const handler: Handler = async (event: HandlerEvent, _context: HandlerContext) =
       score: formatScoreWinnerFirst(row.score, row.player_1_name, row.player_2_name, winnerName),
       isLive,
       ...(() => {
-        const indicators = winnerName ? determineIndicators({
-          correct: row.correct,
-          first_set_score_correct: row.first_set_score_correct,
-          divergence: Boolean(row.first_set_winner && row.predicted_winner && row.first_set_winner !== row.predicted_winner)
-        }) : { match: '', tree: false }
+        const indicators: { match: TickerMatch['indicator']; tree: boolean } = winnerName
+          ? determineIndicators({
+              correct: row.correct,
+              first_set_score_correct: row.first_set_score_correct,
+              divergence: Boolean(row.first_set_winner && row.predicted_winner && row.first_set_winner !== row.predicted_winner)
+            })
+          : { match: '', tree: false }
         return { indicator: indicators.match, showTree: indicators.tree }
       })(),
       scheduledAt: row.scheduled_date ?

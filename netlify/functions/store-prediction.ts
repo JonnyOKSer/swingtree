@@ -31,7 +31,7 @@
 import type { Handler, HandlerEvent } from "@netlify/functions";
 import { getPool } from "./db";
 import { buildMatchKey, getConfidenceTier } from "./draw-utils";
-import { parseSessionFromCookies } from "./auth-utils";
+import { getAdminSession } from "./auth-utils";
 
 // ============================================================================
 // Types
@@ -187,10 +187,10 @@ const handler: Handler = async (event: HandlerEvent) => {
   }
 
   // Require admin or API key authentication
-  const session = parseSessionFromCookies(event.headers.cookie);
+  const session = getAdminSession(event.headers.cookie);
   const apiKey = event.headers["x-api-key"] || event.headers["authorization"]?.replace("Bearer ", "");
 
-  const isAuthorized = session?.isAdmin ||
+  const isAuthorized = Boolean(session) ||
     apiKey === process.env.ORACLE_API_KEY ||
     apiKey === process.env.PREDICTION_API_KEY;
 

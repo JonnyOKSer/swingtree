@@ -1,5 +1,6 @@
 import type { Handler, HandlerEvent, HandlerContext } from '@netlify/functions'
-import { parseSessionFromCookies } from './auth-utils.js'
+import { getAdminSession } from './auth-utils.js'
+import { readJson } from './http-json.js'
 import { getPool } from './db.js'
 
 /**
@@ -85,7 +86,7 @@ async function fetchESPNMatches(tour: 'ATP' | 'WTA'): Promise<Array<{
     const response = await fetch(url)
     if (!response.ok) throw new Error(`ESPN API returned ${response.status}`)
 
-    const data: ESPNResponse = await response.json()
+    const data = await readJson<ESPNResponse>(response)
     const matches: Array<{
       tournament: string
       round: string
@@ -249,10 +250,8 @@ export const handler: Handler = async (event: HandlerEvent, _context: HandlerCon
     }
   }
 
-  // Check admin session
-  const session = parseSessionFromCookies(event.headers.cookie)
-
-  if (!session || !session.isAdmin) {
+  const session = getAdminSession(event.headers.cookie)
+  if (!session) {
     return {
       statusCode: 403,
       headers: { 'Content-Type': 'application/json' },

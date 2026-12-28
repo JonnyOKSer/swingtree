@@ -1,5 +1,6 @@
 import type { Handler, HandlerEvent, HandlerContext } from '@netlify/functions'
 import { getPool } from './db'
+import { getAdminSession } from './auth-utils.js'
 
 /**
  * Capture Results - Permanent Match Results Storage
@@ -17,10 +18,18 @@ import { getPool } from './db'
  *     → auto-reconcile (uses match_results for reconciliation)
  */
 
-const handler: Handler = async (_event: HandlerEvent, _context: HandlerContext) => {
+const handler: Handler = async (event: HandlerEvent, _context: HandlerContext) => {
   const headers = {
     'Access-Control-Allow-Origin': '*',
     'Content-Type': 'application/json'
+  }
+
+  if (!getAdminSession(event.headers.cookie)) {
+    return {
+      statusCode: 403,
+      headers,
+      body: JSON.stringify({ error: 'Admin access required' })
+    }
   }
 
   console.log('[capture-results] Starting...')

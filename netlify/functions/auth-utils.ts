@@ -68,6 +68,34 @@ export function parseSessionFromCookies(cookieHeader: string | undefined): Sessi
 }
 
 /**
+ * Return the session only when the JWT cookie belongs to an admin.
+ * Existing admin endpoints treat a missing or non-admin session as 403.
+ */
+export function getAdminSession(cookieHeader: string | undefined): SessionPayload | null {
+  const session = parseSessionFromCookies(cookieHeader)
+  if (!session || !session.isAdmin) return null
+  return session
+}
+
+/**
+ * Read the admin session from a Fetch API Request (v2 / background handlers).
+ */
+export function getAdminSessionFromRequest(req: Request): SessionPayload | null {
+  return getAdminSession(req.headers.get('cookie') ?? undefined)
+}
+
+/** Standard 403 body used by admin-gated handlers. */
+export function adminRequiredResponse(
+  headers: Record<string, string> = { 'Content-Type': 'application/json' }
+) {
+  return {
+    statusCode: 403,
+    headers,
+    body: JSON.stringify({ error: 'Admin access required' }),
+  }
+}
+
+/**
  * Parse OAuth state from cookies
  */
 export function parseOAuthState(cookieHeader: string | undefined): string | null {

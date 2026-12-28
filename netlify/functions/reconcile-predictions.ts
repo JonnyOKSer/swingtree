@@ -15,6 +15,7 @@
 import type { Handler, HandlerEvent } from "@netlify/functions";
 import { getPool } from "./db";
 import { buildMatchKey } from "./draw-utils";
+import { getAdminSession } from "./auth-utils.js";
 
 // ============================================================================
 // Types
@@ -230,6 +231,14 @@ const handler: Handler = async (event: HandlerEvent) => {
 
   if (event.httpMethod === "OPTIONS") {
     return { statusCode: 200, headers, body: "" };
+  }
+
+  if (!getAdminSession(event.headers.cookie)) {
+    return {
+      statusCode: 403,
+      headers,
+      body: JSON.stringify({ error: "Admin access required" })
+    };
   }
 
   console.log(`[reconcile] Starting reconciliation at ${new Date().toISOString()}`);

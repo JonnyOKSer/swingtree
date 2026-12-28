@@ -4,6 +4,8 @@ import {
   createSessionToken,
   verifySessionToken,
   parseSessionFromCookies,
+  getAdminSession,
+  getAdminSessionFromRequest,
   parseOAuthState,
   parsePendingCode,
   createSessionCookie,
@@ -114,6 +116,24 @@ describe('reading cookies', () => {
     expect(parseSessionFromCookies(undefined)).toBeNull()
     expect(parseSessionFromCookies('other=value')).toBeNull()
     expect(parseSessionFromCookies('ashe-session=garbage')).toBeNull()
+  })
+
+  it('returns an admin session only for a valid admin cookie', () => {
+    const admin = createSessionToken(session({ isAdmin: true }))
+    const player = createSessionToken(session({ isAdmin: false }))
+    expect(getAdminSession(`ashe-session=${admin}`)?.isAdmin).toBe(true)
+    expect(getAdminSession(`ashe-session=${player}`)).toBeNull()
+    expect(getAdminSession(undefined)).toBeNull()
+    expect(getAdminSession('ashe-session=forged')).toBeNull()
+  })
+
+  it('reads the admin session from a Fetch API request', () => {
+    const admin = createSessionToken(session({ isAdmin: true }))
+    const req = new Request('https://swingtree.ai/api/daily-predictions-trigger-background', {
+      headers: { cookie: `ashe-session=${admin}` },
+    })
+    expect(getAdminSessionFromRequest(req)?.email).toBe('player@example.com')
+    expect(getAdminSessionFromRequest(new Request('https://swingtree.ai/'))).toBeNull()
   })
 
   it('reads the OAuth state and pending code cookies', () => {

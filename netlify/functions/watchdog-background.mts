@@ -20,9 +20,11 @@
  * 5. Track consecutive failures and escalate after 3
  */
 
-import type { Handler } from "@netlify/functions";
+import type { Handler, HandlerEvent } from "@netlify/functions";
 import { getPool } from "./db.js";
 import { evaluateCronHealth, type CronStatus } from "./watchdog-rules.js";
+import { getAdminSession } from "./auth-utils.js";
+import { readJson, asRecord } from "./http-json.js";
 
 // PAUSED Dec 2026 — restore for January 2027 bring-up:
 // import type { Handler, Config } from "@netlify/functions";
@@ -142,7 +144,7 @@ async function checkServiceHealth(): Promise<CheckResult> {
     clearTimeout(timeout);
 
     if (response.ok) {
-      const data = await response.json();
+      const data = asRecord(await readJson<unknown>(response));
       if (data.status === "healthy") {
         return { healthy: true, message: "Service healthy", details: data };
       }
@@ -170,8 +172,8 @@ async function checkPredictionStatus(): Promise<CheckResult> {
     clearTimeout(timeout);
 
     if (response.ok) {
-      const data = await response.json();
-      const predictionCount = data.predictions_today || 0;
+      const data = asRecord(await readJson<unknown>(response));
+      const predictionCount = typeof data.predictions_today === "number" ? data.predictions_today : 0;
       const currentHour = new Date().getUTCHours();
 
       // After 10:00 UTC (6am EST), we expect predictions
@@ -249,7 +251,7 @@ async function triggerRecovery(): Promise<CheckResult> {
     clearTimeout(timeout);
 
     if (response.ok) {
-      const data = await response.json();
+      const data = asRecord(await readJson<unknown>(response));
       if (data.success) {
         results.push("predictions: success");
       } else {
@@ -331,11 +333,19 @@ async function sendDiscordAlert(
   }
 }
 
-export const handler: Handler = async () => {
+export const handler: Handler = async (event: HandlerEvent) => {
   const headers = {
     "Content-Type": "application/json",
     "Access-Control-Allow-Origin": "*"
   };
+
+  if (!getAdminSession(event.headers.cookie)) {
+    return {
+      statusCode: 403,
+      headers,
+      body: JSON.stringify({ error: "Admin access required" })
+    };
+  }
 
   try {
     console.log("\n" + "=".repeat(60));

@@ -2,7 +2,10 @@
  * Round Debug - Check what rounds api-tennis returns
  */
 
-import type { Handler } from "@netlify/functions";
+import type { Handler, HandlerEvent } from "@netlify/functions";
+import { getAdminSession } from "./auth-utils.js";
+import { readJson } from "./http-json.js";
+import type { ApiTennisResponse } from "./api-tennis-types.js";
 
 
 /** The slice of an api-tennis fixture this debug endpoint reads. */
@@ -17,8 +20,17 @@ interface TennisFixture {
 
 const API_BASE = "https://api.api-tennis.com/tennis/";
 
-const handler: Handler = async () => {
+const handler: Handler = async (event: HandlerEvent) => {
   const headers = { "Content-Type": "application/json" };
+
+  if (!getAdminSession(event.headers.cookie)) {
+    return {
+      statusCode: 403,
+      headers,
+      body: JSON.stringify({ error: "Admin access required" })
+    };
+  }
+
   const apiKey = process.env.ATP_TENNIS_KEY;
 
   if (!apiKey) {
@@ -33,12 +45,12 @@ const handler: Handler = async () => {
     url.searchParams.set("date_stop", "2026-03-20");
 
     const response = await fetch(url.toString());
-    const data = await response.json();
+    const data = await readJson<ApiTennisResponse<TennisFixture[]>>(response);
 
     // Get unique rounds for WTA Miami
-    const wtaMiami = ((data.result || []) as TennisFixture[]).filter((f: TennisFixture) =>
+    const wtaMiami = (data.result || []).filter((f: TennisFixture) =>
       f.tournament_name === "Miami" &&
-      f.event_type_type.toLowerCase().includes("wta singles")
+      (f.event_type_type || "").toLowerCase().includes("wta singles")
     );
 
     const rounds = [...new Set(wtaMiami.map((f: TennisFixture) => f.tournament_round))];
