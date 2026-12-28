@@ -4,14 +4,30 @@
  */
 
 import type { Handler, HandlerEvent } from "@netlify/functions";
+import { getAdminSession } from "./auth-utils.js";
+import { readJson } from "./http-json.js";
+import type { ApiTennisResponse } from "./api-tennis-types.js";
+
+interface DiagnosticFixture {
+  tournament_name?: string;
+  event_type_type?: string;
+}
 
 const API_BASE = "https://api.api-tennis.com/tennis/";
 
-const handler: Handler = async (_event: HandlerEvent) => {
+const handler: Handler = async (event: HandlerEvent) => {
   const headers = {
     "Access-Control-Allow-Origin": "*",
     "Content-Type": "application/json"
   };
+
+  if (!getAdminSession(event.headers.cookie)) {
+    return {
+      statusCode: 403,
+      headers,
+      body: JSON.stringify({ error: "Admin access required" })
+    };
+  }
 
   const apiKey = process.env.ATP_TENNIS_KEY;
 
@@ -48,7 +64,7 @@ const handler: Handler = async (_event: HandlerEvent) => {
     diagnostics.responseStatus = response.status;
     diagnostics.responseOk = response.ok;
 
-    const data = await response.json();
+    const data = await readJson<ApiTennisResponse<DiagnosticFixture[]>>(response);
     diagnostics.dataError = data.error;
     diagnostics.resultCount = Array.isArray(data.result) ? data.result.length : 0;
     diagnostics.sampleResult = Array.isArray(data.result) && data.result[0] ? {

@@ -1,5 +1,5 @@
 import type { Handler, HandlerEvent, HandlerContext } from '@netlify/functions'
-import { parseSessionFromCookies } from './auth-utils.js'
+import { getAdminSession } from './auth-utils.js'
 import { getPool } from './db.js'
 
 /**
@@ -31,10 +31,8 @@ export const handler: Handler = async (event: HandlerEvent, _context: HandlerCon
     }
   }
 
-  // Check admin session
-  const session = parseSessionFromCookies(event.headers.cookie)
-
-  if (!session || !session.isAdmin) {
+  const session = getAdminSession(event.headers.cookie)
+  if (!session) {
     return {
       statusCode: 403,
       headers: { 'Content-Type': 'application/json' },

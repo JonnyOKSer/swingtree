@@ -11,7 +11,7 @@ vi.mock('../netlify/functions/db.js', () => ({
 const WEBHOOK_SECRET = 'whsec_test_secret'
 const PRICE_BASELINE = 'price_baseline_test'
 
-const stripe = new Stripe('sk_test_dummy', { apiVersion: '2025-02-24.acacia' })
+const stripe = new Stripe('sk_test_dummy', { apiVersion: '2026-02-25.clover' })
 
 /** A request carrying a signature Stripe will actually accept. */
 function signedRequest(body: unknown, secret = WEBHOOK_SECRET) {

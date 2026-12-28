@@ -8,6 +8,9 @@
 import type { Handler, HandlerEvent } from "@netlify/functions";
 import { getPool } from "./db";
 import { normalizeRound, buildMatchKey } from "./draw-utils";
+import { getAdminSession } from "./auth-utils.js";
+import { readJson } from "./http-json.js";
+import type { ApiTennisResponse } from "./api-tennis-types.js";
 
 const API_BASE = "https://api.api-tennis.com/tennis/";
 
@@ -34,11 +37,19 @@ function mapEventStatus(status: string | null): "upcoming" | "live" | "finished"
   return "upcoming";
 }
 
-const handler: Handler = async (_event: HandlerEvent) => {
+const handler: Handler = async (event: HandlerEvent) => {
   const headers = {
     "Access-Control-Allow-Origin": "*",
     "Content-Type": "application/json"
   };
+
+  if (!getAdminSession(event.headers.cookie)) {
+    return {
+      statusCode: 403,
+      headers,
+      body: JSON.stringify({ error: "Admin access required" })
+    };
+  }
 
   const apiKey = process.env.ATP_TENNIS_KEY;
   if (!apiKey) {
@@ -90,7 +101,7 @@ const handler: Handler = async (_event: HandlerEvent) => {
     url.searchParams.set("date_stop", dateEnd);
 
     const response = await fetch(url.toString());
-    const data = await response.json();
+    const data = await readJson<ApiTennisResponse<ApiTennisFixture[]>>(response);
 
     if (data.error === "1" || data.error === 1) {
       return {
@@ -158,7 +169,7 @@ const handler: Handler = async (_event: HandlerEvent) => {
         fixture.event_key, oldMatchKey
       ]);
 
-      if (updateResult.rowCount > 0) {
+      if ((updateResult.rowCount ?? 0) > 0) {
         fixed++;
         updates.push(`${fixture.event_first_player} vs ${fixture.event_second_player}: UNKNOWN → ${roundNormalized}`);
       }

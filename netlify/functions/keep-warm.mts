@@ -8,7 +8,9 @@
  * This function keeps Railway warm by pinging it regularly.
  */
 
-import type { Handler } from "@netlify/functions";
+import type { Handler, HandlerEvent } from "@netlify/functions";
+import { getAdminSession } from "./auth-utils.js";
+import { readJson } from "./http-json.js";
 
 // PAUSED Dec 2026 — restore for January 2027 bring-up:
 // import type { Handler, Config } from "@netlify/functions";
@@ -18,7 +20,15 @@ import type { Handler } from "@netlify/functions";
 
 const TENNIS_ORACLE_URL = process.env.TENNIS_ORACLE_URL || "https://agent-production-765b.up.railway.app";
 
-export const handler: Handler = async () => {
+export const handler: Handler = async (event: HandlerEvent) => {
+  if (!getAdminSession(event.headers.cookie)) {
+    return {
+      statusCode: 403,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ error: "Admin access required" })
+    };
+  }
+
   const startTime = Date.now();
 
   try {
@@ -29,7 +39,7 @@ export const handler: Handler = async () => {
     const elapsed = Date.now() - startTime;
 
     if (response.ok) {
-      const data = await response.json();
+      const data = await readJson<{ status?: string }>(response);
       console.log(`[KEEP-WARM] Railway healthy in ${elapsed}ms`);
       return {
         statusCode: 200,

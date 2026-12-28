@@ -13,6 +13,9 @@
 
 import type { Handler, HandlerEvent } from "@netlify/functions";
 import { getPool } from "./db";
+import { getAdminSession } from "./auth-utils.js";
+import { readJson } from "./http-json.js";
+import type { EspnScoreboard } from "./espn-types.js";
 
 
 /** The slice of ESPN's scoreboard payload this function reads. */
@@ -63,7 +66,7 @@ async function fetchCompletedMatches(tour: 'ATP' | 'WTA'): Promise<EspnMatch[]> 
     const response = await fetch(url);
     if (!response.ok) return matches;
 
-    const data = await response.json();
+    const data = await readJson<EspnScoreboard>(response);
 
     for (const event of data.events || []) {
       const singlesSlug = tour === 'ATP' ? 'mens-singles' : 'womens-singles';
@@ -113,6 +116,14 @@ const handler: Handler = async (event: HandlerEvent) => {
 
   if (event.httpMethod === "OPTIONS") {
     return { statusCode: 200, headers, body: "" };
+  }
+
+  if (!getAdminSession(event.headers.cookie)) {
+    return {
+      statusCode: 403,
+      headers,
+      body: JSON.stringify({ error: "Admin access required" })
+    };
   }
 
   console.log(`[fix-live] Starting at ${new Date().toISOString()}`);

@@ -17,11 +17,13 @@ import { getPool } from './db.js'
  * - 401: { error: "Invalid or expired code" }
  */
 export const handler: Handler = async (event: HandlerEvent, _context: HandlerContext) => {
+  const jsonHeaders: Record<string, string> = { 'Content-Type': 'application/json' }
+
   // Only allow POST requests
   if (event.httpMethod !== 'POST') {
     return {
       statusCode: 405,
-      headers: { 'Content-Type': 'application/json' },
+      headers: jsonHeaders,
       body: JSON.stringify({ error: 'Method not allowed' })
     }
   }
@@ -34,7 +36,7 @@ export const handler: Handler = async (event: HandlerEvent, _context: HandlerCon
   } catch {
     return {
       statusCode: 400,
-      headers: { 'Content-Type': 'application/json' },
+      headers: jsonHeaders,
       body: JSON.stringify({ error: 'Invalid request body' })
     }
   }
@@ -42,7 +44,7 @@ export const handler: Handler = async (event: HandlerEvent, _context: HandlerCon
   if (!code) {
     return {
       statusCode: 400,
-      headers: { 'Content-Type': 'application/json' },
+      headers: jsonHeaders,
       body: JSON.stringify({ error: 'Code is required' })
     }
   }
@@ -76,7 +78,7 @@ export const handler: Handler = async (event: HandlerEvent, _context: HandlerCon
     if (!validCode) {
       return {
         statusCode: 401,
-        headers: { 'Content-Type': 'application/json' },
+        headers: jsonHeaders,
         body: JSON.stringify({ error: 'Invalid or expired code' })
       }
     }
@@ -87,7 +89,7 @@ export const handler: Handler = async (event: HandlerEvent, _context: HandlerCon
     return {
       statusCode: 200,
       headers: {
-        'Content-Type': 'application/json',
+        ...jsonHeaders,
         'Set-Cookie': pendingCodeCookie
       },
       body: JSON.stringify({
@@ -100,7 +102,7 @@ export const handler: Handler = async (event: HandlerEvent, _context: HandlerCon
     console.error('Code validation error:', error)
     return {
       statusCode: 500,
-      headers: { 'Content-Type': 'application/json' },
+      headers: jsonHeaders,
       body: JSON.stringify({ error: 'Server error' })
     }
   }

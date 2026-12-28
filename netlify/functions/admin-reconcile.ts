@@ -1,5 +1,6 @@
 import type { Handler, HandlerEvent, HandlerContext } from '@netlify/functions'
-import { parseSessionFromCookies } from './auth-utils.js'
+import { getAdminSession } from './auth-utils.js'
+import { readJson } from './http-json.js'
 import { getPool } from './db.js'
 
 /**
@@ -80,7 +81,7 @@ function normalizePlayerName(name: string): string {
   return name
     .replace(/\s*\([^)]*\)/g, '') // Remove parenthetical info
     .replace(/\s+Jr\.?$/i, '')
-    .replace(/\s+Sr\.?$/i)
+    .replace(/\s+Sr\.?$/i, '')
     .replace(/\s+III$/i, '')
     .replace(/\s+II$/i, '')
     .trim()
@@ -112,7 +113,7 @@ async function fetchCompletedMatches(tour: 'ATP' | 'WTA'): Promise<CompletedMatc
     const response = await fetch(url)
     if (!response.ok) throw new Error(`ESPN API returned ${response.status}`)
 
-    const data: ESPNResponse = await response.json()
+    const data = await readJson<ESPNResponse>(response)
     const matches: CompletedMatch[] = []
 
     for (const event of data.events || []) {
@@ -258,10 +259,8 @@ export const handler: Handler = async (event: HandlerEvent, _context: HandlerCon
     }
   }
 
-  // Check admin session
-  const session = parseSessionFromCookies(event.headers.cookie)
-
-  if (!session || !session.isAdmin) {
+  const session = getAdminSession(event.headers.cookie)
+  if (!session) {
     return {
       statusCode: 403,
       headers,

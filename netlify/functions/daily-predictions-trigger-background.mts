@@ -18,6 +18,9 @@
 //   schedule: "0 9 * * *", // 09:00 UTC every day
 // };
 
+import { getAdminSessionFromRequest } from "./auth-utils.js";
+import { readJson, asRecord } from "./http-json.js";
+
 const TENNIS_ORACLE_URL =
   process.env.TENNIS_ORACLE_URL || "https://agent-production-765b.up.railway.app";
 const TENNIS_ORACLE_API_KEY = process.env.TENNIS_ORACLE_API_KEY || "";
@@ -43,7 +46,14 @@ async function sendDiscord(title: string, body: string, color: number) {
   }
 }
 
-export default async (): Promise<Response> => {
+export default async (req: Request): Promise<Response> => {
+  if (!getAdminSessionFromRequest(req)) {
+    return new Response(
+      JSON.stringify({ error: "Admin access required" }),
+      { status: 403, headers: { "Content-Type": "application/json" } }
+    );
+  }
+
   const start = Date.now();
   console.log(`[DAILY-TRIGGER] Firing at ${new Date().toISOString()}`);
 
@@ -70,10 +80,11 @@ export default async (): Promise<Response> => {
     const elapsed = Date.now() - start;
 
     if (response.ok) {
-      const data = await response.json();
+      const data = asRecord(await readJson<unknown>(response));
+      const status = asRecord(data.status);
       const preds =
-        data?.status?.predictions_today ??
-        data?.status?.prediction_log_count ??
+        (typeof status.predictions_today === "number" ? status.predictions_today : undefined) ??
+        (typeof status.prediction_log_count === "number" ? status.prediction_log_count : undefined) ??
         0;
       console.log(
         `[DAILY-TRIGGER] Success in ${(elapsed / 1000).toFixed(1)}s — ${preds} predictions`

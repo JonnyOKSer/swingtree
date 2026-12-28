@@ -2,14 +2,23 @@
  * Cleanup Draw - Remove corrupt/misplaced/duplicate matches from draw_matches
  */
 
-import type { Handler } from "@netlify/functions";
+import type { Handler, HandlerEvent } from "@netlify/functions";
 import { getPool } from "./db";
+import { getAdminSession } from "./auth-utils.js";
 
-const handler: Handler = async () => {
+const handler: Handler = async (event: HandlerEvent) => {
   const headers = {
     "Content-Type": "application/json",
     "Access-Control-Allow-Origin": "*"
   };
+
+  if (!getAdminSession(event.headers.cookie)) {
+    return {
+      statusCode: 403,
+      headers,
+      body: JSON.stringify({ error: "Admin access required" })
+    };
+  }
 
   const pool = getPool();
 

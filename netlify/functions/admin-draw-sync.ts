@@ -1,5 +1,7 @@
 import type { Handler, HandlerEvent, HandlerContext } from '@netlify/functions'
-import { parseSessionFromCookies } from './auth-utils.js'
+import { getAdminSession } from './auth-utils.js'
+import { readJson } from './http-json.js'
+import type { EspnScoreboard } from './espn-types.js'
 import { getDisplayName } from './tournament-utils.js'
 import { getPool } from './db.js'
 
@@ -151,7 +153,7 @@ async function triggerDrawSync(pool: ReturnType<typeof getPool>): Promise<{
         continue
       }
 
-      const data = await response.json()
+      const data = await readJson<EspnScoreboard>(response)
       const events = data.events || []
 
       for (const event of events) {
@@ -266,10 +268,8 @@ export const handler: Handler = async (event: HandlerEvent, _context: HandlerCon
     return { statusCode: 200, headers, body: '' }
   }
 
-  // Check admin session
-  const session = parseSessionFromCookies(event.headers.cookie)
-
-  if (!session || !session.isAdmin) {
+  const session = getAdminSession(event.headers.cookie)
+  if (!session) {
     return {
       statusCode: 403,
       headers,

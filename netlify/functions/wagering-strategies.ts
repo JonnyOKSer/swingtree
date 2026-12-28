@@ -1,6 +1,6 @@
 import type { Handler, HandlerEvent, HandlerContext } from '@netlify/functions'
 import { getPool } from './db'
-import { parseSessionFromCookies } from './auth-utils.js'
+import { getAdminSession } from './auth-utils.js'
 
 /**
  * Wagering Strategies API - Admin only
@@ -70,10 +70,8 @@ const handler: Handler = async (event: HandlerEvent, _context: HandlerContext) =
     return { statusCode: 200, headers, body: '' }
   }
 
-  // Admin-only data. These endpoints are reached from the admin page and
-  // documented as admin-only, but nothing was checking.
-  const session = parseSessionFromCookies(event.headers.cookie)
-  if (!session || !session.isAdmin) {
+  const session = getAdminSession(event.headers.cookie)
+  if (!session) {
     return {
       statusCode: 403,
       headers,

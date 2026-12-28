@@ -10,6 +10,8 @@ import { generateStateToken, createStateCookie, getBaseUrl } from './auth-utils.
  * Endpoint: GET /api/auth-google
  */
 export const handler: Handler = async (event: HandlerEvent, _context: HandlerContext) => {
+  const jsonHeaders: Record<string, string> = { 'Content-Type': 'application/json' }
+
   console.log('[auth-google] Function invoked')
   console.log('[auth-google] HTTP Method:', event.httpMethod)
   console.log('[auth-google] Headers:', JSON.stringify(event.headers, null, 2))
@@ -20,7 +22,7 @@ export const handler: Handler = async (event: HandlerEvent, _context: HandlerCon
       console.log('[auth-google] Method not allowed:', event.httpMethod)
       return {
         statusCode: 405,
-        headers: { 'Content-Type': 'application/json' },
+        headers: jsonHeaders,
         body: JSON.stringify({ error: 'Method not allowed' })
       }
     }
@@ -32,7 +34,7 @@ export const handler: Handler = async (event: HandlerEvent, _context: HandlerCon
       console.error('[auth-google] ERROR: GOOGLE_CLIENT_ID not configured')
       return {
         statusCode: 500,
-        headers: { 'Content-Type': 'application/json' },
+        headers: jsonHeaders,
         body: JSON.stringify({ error: 'OAuth not configured' })
       }
     }
@@ -76,7 +78,7 @@ export const handler: Handler = async (event: HandlerEvent, _context: HandlerCon
     console.error('[auth-google] Error stack:', error instanceof Error ? error.stack : 'No stack')
     return {
       statusCode: 500,
-      headers: { 'Content-Type': 'application/json' },
+      headers: jsonHeaders,
       body: JSON.stringify({
         error: 'Internal server error',
         message: error instanceof Error ? error.message : 'Unknown error'

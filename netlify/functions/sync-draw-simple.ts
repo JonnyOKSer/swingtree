@@ -8,6 +8,9 @@
 import type { Handler, HandlerEvent } from "@netlify/functions";
 import { getPool } from "./db";
 import { normalizeRound, buildMatchKey, detectTour } from "./draw-utils";
+import { getAdminSession } from "./auth-utils.js";
+import { readJson } from "./http-json.js";
+import type { ApiTennisResponse } from "./api-tennis-types.js";
 
 const API_BASE = "https://api.api-tennis.com/tennis/";
 
@@ -41,6 +44,14 @@ const handler: Handler = async (event: HandlerEvent) => {
     "Access-Control-Allow-Origin": "*",
     "Content-Type": "application/json"
   };
+
+  if (!getAdminSession(event.headers.cookie)) {
+    return {
+      statusCode: 403,
+      headers,
+      body: JSON.stringify({ error: "Admin access required" })
+    };
+  }
 
   console.log("[sync-simple] Starting...");
 
@@ -80,7 +91,7 @@ const handler: Handler = async (event: HandlerEvent) => {
 
     console.log(`[sync-simple] Fetching ${dateStart} to ${dateEnd}`);
     const response = await fetch(url.toString());
-    const data = await response.json();
+    const data = await readJson<ApiTennisResponse<Fixture[]>>(response);
 
     if (data.error) {
       return { statusCode: 500, headers, body: JSON.stringify({ error: "API error", details: data }) };

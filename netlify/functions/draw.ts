@@ -2,6 +2,8 @@ import type { Handler, HandlerEvent, HandlerContext } from '@netlify/functions'
 import { getPool, TOURNAMENT_METADATA, levelToCategory } from './db'
 import { parseSessionFromCookies, getEffectiveStatus } from './auth-utils.js'
 import { accessForTier, isTournamentAccessible } from '../../src/lib/tierAccess'
+import { readJson } from './http-json.js'
+import type { EspnScoreboard } from './espn-types.js'
 
 // ESPN API endpoints for hybrid draw data
 const ESPN_ATP_URL = 'https://site.api.espn.com/apis/site/v2/sports/tennis/atp/scoreboard'
@@ -20,7 +22,7 @@ async function fetchESPNMatches(tournamentName: string, tour: string): Promise<A
     const response = await fetch(url)
     if (!response.ok) return []
 
-    const data = await response.json()
+    const data = await readJson<EspnScoreboard>(response)
     const matches: Array<{
       round: string
       player1: string
@@ -155,6 +157,7 @@ interface MatchSlot {
   void_reason?: string  // For voided matches (withdrawal, walkover)
   prediction?: {
     predicted_winner: string
+    predicted_winner_slot?: number
     confidence: number
     tier: string
     correct?: boolean
@@ -684,7 +687,7 @@ const handler: Handler = async (event: HandlerEvent, _context: HandlerContext) =
       'li', 'lu', 'han', 'shi', 'yuan', 'bai', 'xie', 'zeng', 'shen', 'qiu', 'wen'
     ])
 
-    const extractLastName = (name: string): string => {
+    const extractLastName = (name: string | null | undefined): string => {
       if (!name) return ''
       const clean = name.toLowerCase().trim().replace(/[-.]/g, ' ').replace(/\s+/g, ' ')
       const parts = clean.split(' ')
@@ -884,7 +887,7 @@ const handler: Handler = async (event: HandlerEvent, _context: HandlerContext) =
             const loser = winnerLast === player1Last ? player2 : player1
 
             // Determine which player was predicted to win using last-name matching
-            let predictedWinnerDisplay = prediction?.predicted_winner
+            let predictedWinnerDisplay = prediction?.predicted_winner ?? ''
             // TRUST the database 'correct' value from reconciliation if available
             // Only recalculate if database value is null (not yet reconciled)
             let predictionCorrect = prediction?.correct
@@ -914,11 +917,11 @@ const handler: Handler = async (event: HandlerEvent, _context: HandlerContext) =
                 predicted_winner: predictedWinnerDisplay,
                 confidence: prediction.predicted_prob || 0.5,
                 tier: getConfidenceTier(prediction.predicted_prob || 0.5),
-                correct: predictionCorrect
+                correct: predictionCorrect ?? undefined
               } : undefined,
               // Only show first_set if we have real data (first_set_winner populated)
               first_set: (prediction?.first_set_score && prediction?.first_set_winner) ? {
-                predicted_winner: prediction.first_set_winner,
+                predicted_winner: prediction.first_set_winner ?? '',
                 predicted_score: prediction.first_set_score,
                 tiebreak_pct: Math.round((prediction.first_set_tiebreak_prob || 0.15) * 100),
                 over_under: (prediction.first_set_over_9_5_prob || 0.5) > 0.5 ? 'Over 9.5' : 'Under 9.5',
@@ -943,7 +946,7 @@ const handler: Handler = async (event: HandlerEvent, _context: HandlerContext) =
               player1,
               player2,
               prediction: {
-                predicted_winner: predictedWinnerSlot === 1 ? player1 : predictedWinnerSlot === 2 ? player2 : prediction.predicted_winner,
+                predicted_winner: predictedWinnerSlot === 1 ? player1 : predictedWinnerSlot === 2 ? player2 : (prediction.predicted_winner ?? ''),
                 predicted_winner_slot: predictedWinnerSlot,
                 confidence: prediction.predicted_prob || 0.5,
                 tier: getConfidenceTier(prediction.predicted_prob || 0.5)
@@ -951,7 +954,7 @@ const handler: Handler = async (event: HandlerEvent, _context: HandlerContext) =
               // Only include first_set if we have REAL data (first_set_winner populated)
               // Empty first_set_winner with "6-4" score is placeholder data - don't show
               first_set: (prediction.first_set_score && prediction.first_set_winner) ? {
-                predicted_winner: fsWinner,
+                predicted_winner: fsWinner ?? '',
                 predicted_score: prediction.first_set_score,
                 tiebreak_pct: Math.round((prediction.first_set_tiebreak_prob || 0.15) * 100),
                 over_under: (prediction.first_set_over_9_5_prob || 0.5) > 0.5 ? 'Over 9.5' : 'Under 9.5',
@@ -979,7 +982,7 @@ const handler: Handler = async (event: HandlerEvent, _context: HandlerContext) =
               player2: prediction.player2_name,
               void_reason: voidReason,
               prediction: {
-                predicted_winner: prediction.predicted_winner,
+                predicted_winner: prediction.predicted_winner ?? '',
                 confidence: prediction.predicted_prob || 0.5,
                 tier: 'VOID'
               }
@@ -997,14 +1000,14 @@ const handler: Handler = async (event: HandlerEvent, _context: HandlerContext) =
               player2: loser,
               winner: prediction.actual_winner,
               prediction: {
-                predicted_winner: prediction.predicted_winner,
+                predicted_winner: prediction.predicted_winner ?? '',
                 confidence: prediction.predicted_prob || 0.5,
                 tier: getConfidenceTier(prediction.predicted_prob || 0.5),
-                correct: prediction.correct
+                correct: prediction.correct ?? undefined
               },
               // Only show first_set if we have real data (first_set_winner populated)
               first_set: (prediction.first_set_score && prediction.first_set_winner) ? {
-                predicted_winner: prediction.first_set_winner,
+                predicted_winner: prediction.first_set_winner ?? '',
                 predicted_score: prediction.first_set_score,
                 tiebreak_pct: Math.round((prediction.first_set_tiebreak_prob || 0.15) * 100),
                 over_under: (prediction.first_set_over_9_5_prob || 0.5) > 0.5 ? 'Over 9.5' : 'Under 9.5',
@@ -1023,14 +1026,14 @@ const handler: Handler = async (event: HandlerEvent, _context: HandlerContext) =
               player1: prediction.player1_name,
               player2: prediction.player2_name,
               prediction: {
-                predicted_winner: prediction.predicted_winner,
+                predicted_winner: prediction.predicted_winner ?? '',
                 confidence: prediction.predicted_prob || 0.5,
                 tier: getConfidenceTier(prediction.predicted_prob || 0.5)
               },
               // Only include first_set if we have REAL data (first_set_winner populated)
               // Empty first_set_winner with "6-4" score is placeholder data - don't show
               first_set: (prediction.first_set_score && prediction.first_set_winner) ? {
-                predicted_winner: fsWinner,
+                predicted_winner: fsWinner ?? '',
                 predicted_score: prediction.first_set_score,
                 tiebreak_pct: Math.round((prediction.first_set_tiebreak_prob || 0.15) * 100),
                 over_under: (prediction.first_set_over_9_5_prob || 0.5) > 0.5 ? 'Over 9.5' : 'Under 9.5',

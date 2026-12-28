@@ -52,7 +52,7 @@ export const handler: Handler = async (event: HandlerEvent, _context: HandlerCon
   }
 
   const stripe = new Stripe(stripeSecretKey, {
-    apiVersion: '2025-02-24.acacia'
+    apiVersion: '2026-02-25.clover'
   })
 
   // Get the signature from headers

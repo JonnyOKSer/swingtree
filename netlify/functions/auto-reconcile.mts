@@ -1,5 +1,8 @@
 import type { Handler } from '@netlify/functions'
 import { getPool } from './db.js'
+import { getAdminSession } from './auth-utils.js'
+import { readJson } from './http-json.js'
+import type { EspnScoreboard, EspnCompetitor } from './espn-types.js'
 
 /**
  * Auto-Reconcile: Scheduled Function
@@ -68,7 +71,7 @@ async function fetchCompletedMatches(tour: 'ATP' | 'WTA'): Promise<CompletedMatc
     const response = await fetch(url)
     if (!response.ok) throw new Error(`ESPN API returned ${response.status}`)
 
-    const data = await response.json()
+    const data = await readJson<EspnScoreboard>(response)
     const matches: CompletedMatch[] = []
 
     for (const event of data.events || []) {
@@ -87,7 +90,7 @@ async function fetchCompletedMatches(tour: 'ATP' | 'WTA'): Promise<CompletedMatc
 
           const player1 = competitors[0]?.athlete?.displayName || 'TBD'
           const player2 = competitors[1]?.athlete?.displayName || 'TBD'
-          const winner = competitors.find((c: any) => c.winner)?.athlete?.displayName
+          const winner = competitors.find((c: EspnCompetitor) => c.winner)?.athlete?.displayName
           if (!winner) continue
 
           matches.push({
@@ -215,6 +218,14 @@ export const handler: Handler = async (event) => {
   const headers = {
     'Content-Type': 'application/json',
     'Access-Control-Allow-Origin': '*'
+  }
+
+  if (!getAdminSession(event.headers?.cookie)) {
+    return {
+      statusCode: 403,
+      headers,
+      body: JSON.stringify({ error: 'Admin access required' })
+    }
   }
 
   try {
