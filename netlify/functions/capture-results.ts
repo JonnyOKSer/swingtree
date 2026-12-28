@@ -1,6 +1,11 @@
 import type { Handler, HandlerEvent, HandlerContext } from '@netlify/functions'
 import { getPool } from './db'
 import { getAdminSession } from './auth-utils.js'
+import {
+  checkLocalFeedHealth,
+  httpStatusForCircuit,
+  readCircuitState,
+} from './api-tennis-circuit.js'
 
 /**
  * Capture Results - Permanent Match Results Storage
@@ -36,6 +41,30 @@ const handler: Handler = async (event: HandlerEvent, _context: HandlerContext) =
 
   try {
     const pool = getPool()
+    const circuit = await readCircuitState(pool)
+    const feed = await checkLocalFeedHealth(pool)
+
+    if (
+      circuit.last_status === 'billing_error' ||
+      circuit.last_status === 'auth_error' ||
+      (circuit.circuit_state === 'open' && circuit.last_status !== 'empty_sync' && circuit.last_status !== 'stale')
+    ) {
+      const status = circuit.circuit_state === 'open' ? 'circuit_open' : (circuit.last_status || 'circuit_open')
+      return {
+        statusCode: httpStatusForCircuit(circuit.last_status || 'circuit_open'),
+        headers,
+        body: JSON.stringify({
+          success: false,
+          status,
+          circuit_state: circuit.circuit_state,
+          error: circuit.last_error || 'api-tennis circuit open',
+          captured: 0,
+          total: 0,
+          byMonth: [],
+          timestamp: new Date().toISOString()
+        })
+      }
+    }
 
     // Ensure match_results table exists
     await pool.query(`
@@ -124,11 +153,15 @@ const handler: Handler = async (event: HandlerEvent, _context: HandlerContext) =
 
     console.log(`[capture-results] Captured ${capturedCount} new results. Total: ${totalCount}`)
 
+    const stale = !feed.healthy && (feed.status === 'stale' || feed.status === 'empty_sync' || feed.status === 'circuit_open')
+
     return {
       statusCode: 200,
       headers,
       body: JSON.stringify({
         success: true,
+        status: stale ? feed.status : 'ok',
+        warning: stale ? feed.message : undefined,
         captured: capturedCount,
         total: totalCount,
         byMonth,

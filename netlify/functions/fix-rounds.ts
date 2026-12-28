@@ -9,10 +9,11 @@ import type { Handler, HandlerEvent } from "@netlify/functions";
 import { getPool } from "./db";
 import { normalizeRound, buildMatchKey } from "./draw-utils";
 import { getAdminSession } from "./auth-utils.js";
-import { readJson } from "./http-json.js";
-import type { ApiTennisResponse } from "./api-tennis-types.js";
-
-const API_BASE = "https://api.api-tennis.com/tennis/";
+import {
+  API_TENNIS_BASE,
+  fetchApiTennisJson,
+  httpStatusForCircuit,
+} from "./api-tennis-circuit.js";
 
 interface ApiTennisFixture {
   event_key: number;
@@ -94,24 +95,27 @@ const handler: Handler = async (event: HandlerEvent) => {
     const dateEnd = endDate.toISOString().split('T')[0];
 
     // Fetch fixtures from api-tennis
-    const url = new URL(API_BASE);
+    const url = new URL(API_TENNIS_BASE);
     url.searchParams.set("method", "get_fixtures");
     url.searchParams.set("APIkey", apiKey);
     url.searchParams.set("date_start", dateStart);
     url.searchParams.set("date_stop", dateEnd);
 
-    const response = await fetch(url.toString());
-    const data = await readJson<ApiTennisResponse<ApiTennisFixture[]>>(response);
-
-    if (data.error === "1" || data.error === 1) {
+    const inspected = await fetchApiTennisJson<ApiTennisFixture[]>(url.toString());
+    if (!inspected.ok) {
       return {
-        statusCode: 500,
+        statusCode: httpStatusForCircuit(inspected.status),
         headers,
-        body: JSON.stringify({ error: "API Tennis error", details: data.result })
+        body: JSON.stringify({
+          success: false,
+          status: inspected.status,
+          error: "API Tennis error",
+          details: inspected.message
+        })
       };
     }
 
-    const fixtures: ApiTennisFixture[] = data.result || [];
+    const fixtures: ApiTennisFixture[] = Array.isArray(inspected.result) ? inspected.result : [];
 
     // Filter to ATP/WTA singles
     const singlesFixtures = fixtures.filter(f => {

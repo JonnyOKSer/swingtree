@@ -19,8 +19,9 @@
 # Original cron expressions are preserved in comments for the January 2027
 # bring-up. To restore: uncomment each `schedule = "..."` line below AND
 # restore the matching in-code `schedule` export in keep-warm.mts,
-# watchdog-background.mts, daily-predictions-trigger-background.mts, and
-# auto-reconcile.mts. Function files and HTTP handlers are unchanged.
+# watchdog-background.mts, and daily-predictions-trigger-background.mts.
+# auto-reconcile is scheduled only from this file. Function files and HTTP
+# handlers are unchanged.
 
 # Scheduled function: Capture results every 15 minutes
 # Copies completed matches from draw_matches to permanent match_results table

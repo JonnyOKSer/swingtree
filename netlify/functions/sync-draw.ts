@@ -21,8 +21,17 @@ import {
   getTournamentDateRange
 } from "./draw-utils";
 import { getAdminSession } from "./auth-utils.js";
-import { readJson } from "./http-json.js";
-import type { ApiTennisResponse } from "./api-tennis-types.js";
+import {
+  API_TENNIS_BASE,
+  ApiTennisCircuitError,
+  fetchApiTennisJson,
+  httpStatusForCircuit,
+  inspectApiTennisResponse,
+  readCircuitState,
+  recordSyncOutcome,
+  tournamentWindowExpected,
+  type CircuitStatus,
+} from "./api-tennis-circuit.js";
 
 // ============================================================================
 // Types
@@ -57,19 +66,18 @@ interface SyncResult {
 // API Tennis Client
 // ============================================================================
 
-const API_BASE = "https://api.api-tennis.com/tennis/";
-
 async function fetchFixtures(params: {
   date_start: string;
   date_end: string;
   tournament_key?: number;
+  expectResults: boolean;
 }): Promise<ApiTennisFixture[]> {
   const apiKey = process.env.ATP_TENNIS_KEY;
   if (!apiKey) {
     throw new Error("ATP_TENNIS_KEY environment variable not set");
   }
 
-  const url = new URL(API_BASE);
+  const url = new URL(API_TENNIS_BASE);
   url.searchParams.set("method", "get_fixtures");
   url.searchParams.set("APIkey", apiKey);
   url.searchParams.set("date_start", params.date_start);
@@ -79,14 +87,29 @@ async function fetchFixtures(params: {
     url.searchParams.set("tournament_key", String(params.tournament_key));
   }
 
-  const response = await fetch(url.toString());
-  const data = await readJson<ApiTennisResponse<ApiTennisFixture[]>>(response);
+  const fetched = await fetchApiTennisJson<ApiTennisFixture[]>(url.toString());
 
-  if (data.error === "1" || data.error === 1) {
-    throw new Error(`API Tennis error: ${JSON.stringify(data.result)}`);
+  // fetchApiTennisJson classifies HTTP/payload failures. Re-inspect a
+  // successful payload so an empty `result` during an active window is not
+  // treated as a healthy zero-row sync.
+  const verdict = fetched.ok
+    ? inspectApiTennisResponse<ApiTennisFixture[]>({
+        httpStatus: fetched.httpStatus,
+        ok: true,
+        body: { result: Array.isArray(fetched.result) ? fetched.result : [] },
+        expectResults: params.expectResults,
+      })
+    : fetched;
+
+  if (!verdict.ok) {
+    throw new ApiTennisCircuitError(
+      verdict.status,
+      verdict.message,
+      httpStatusForCircuit(verdict.status)
+    );
   }
 
-  return data.result ?? [];
+  return Array.isArray(verdict.result) ? verdict.result : [];
 }
 
 // ============================================================================
@@ -349,11 +372,38 @@ const handler: Handler = async (event: HandlerEvent) => {
 
     console.log(`[sync-draw] Fetching fixtures from ${dateStart} to ${dateEnd}`);
 
+    const pool = getPool();
+    const circuit = await readCircuitState(pool);
+    if (
+      circuit.circuit_state === "open" &&
+      (circuit.last_status === "billing_error" || circuit.last_status === "auth_error")
+    ) {
+      const status: CircuitStatus = "circuit_open";
+      return {
+        statusCode: httpStatusForCircuit(circuit.last_status),
+        headers,
+        body: JSON.stringify({
+          success: false,
+          status,
+          circuit_state: circuit.circuit_state,
+          error: circuit.last_error || "api-tennis circuit open",
+          date_range: { start: dateStart, end: dateEnd },
+          fixtures_fetched: 0,
+          matches_synced: 0,
+          orphans_resolved: 0,
+          tournaments: []
+        })
+      };
+    }
+
+    const expectResults = await tournamentWindowExpected(pool, dateStart, dateEnd);
+
     // Fetch fixtures from api-tennis.com
     const fixtures = await fetchFixtures({
       date_start: dateStart,
       date_end: dateEnd,
-      tournament_key: tournamentKey
+      tournament_key: tournamentKey,
+      expectResults
     });
 
     // Filter to ATP/WTA singles only (skip doubles, ITF for now)
@@ -372,6 +422,14 @@ const handler: Handler = async (event: HandlerEvent) => {
     const totalOrphans = results.reduce((sum, r) => sum + r.orphans_resolved, 0);
     const totalErrors = results.reduce((sum, r) => sum + r.errors.length, 0);
 
+    const recorded = await recordSyncOutcome(pool, {
+      source: "sync-draw",
+      status: "ok",
+      matchesSynced: totalSynced,
+      tournamentsSynced: results.length,
+      activeTournamentsExpected: expectResults ? 1 : 0,
+    });
+
     console.log(`[sync-draw] Complete: ${totalSynced} matches synced, ${totalOrphans} orphans resolved, ${totalErrors} errors`);
 
     return {
@@ -379,6 +437,8 @@ const handler: Handler = async (event: HandlerEvent) => {
       headers,
       body: JSON.stringify({
         success: true,
+        status: "ok",
+        circuit_state: recorded.circuit_state,
         date_range: { start: dateStart, end: dateEnd },
         fixtures_fetched: singlesFixtures.length,
         matches_synced: totalSynced,
@@ -389,11 +449,25 @@ const handler: Handler = async (event: HandlerEvent) => {
 
   } catch (error) {
     console.error("[sync-draw] Error:", error);
+    const circuitError = error instanceof ApiTennisCircuitError ? error : null;
+    try {
+      const pool = getPool();
+      await recordSyncOutcome(pool, {
+        source: "sync-draw",
+        status: circuitError?.status ?? "outage",
+        matchesSynced: 0,
+        error: error instanceof Error ? error.message : "Unknown error",
+      });
+    } catch (recordError) {
+      console.error("[sync-draw] Failed to record circuit outcome:", recordError);
+    }
+
     return {
-      statusCode: 500,
+      statusCode: circuitError ? circuitError.httpStatus : 500,
       headers,
       body: JSON.stringify({
         success: false,
+        status: circuitError?.status ?? "outage",
         error: error instanceof Error ? error.message : "Unknown error"
       })
     };
