@@ -1,397 +1,181 @@
-# Universal Identity System - Implementation Plan
+# Universal identity plan
 
-## Timeline
+Canonical plan merged from the former `docs/UNIVERSAL_IDENTITY_PLAN.md` and `docs/UNIVERSAL_ID_SYSTEM_PLAN.md` files. Implementation has not landed in this repository. Paths under `tennis-oracle/` refer to the separate model repo.
 
-**Target Implementation:** After Miami Open 2026 (late March/early April)
+## Source-plan disagreements
 
-**Rationale:** Avoid disrupting the live production system during an active major tournament. Miami Open is a combined ATP/WTA 1000 event with high traffic.
+The two source documents overlapped and did not agree on every detail. Resolve these before coding:
 
----
+| Topic | `UNIVERSAL_IDENTITY_PLAN.md` | `UNIVERSAL_ID_SYSTEM_PLAN.md` |
+|-------|------------------------------|-------------------------------|
+| Timing | After Miami Open 2026 (late March / early April) | Post-Miami Open 2025; created March 2025 |
+| Player ID | `LASTNAME-FIRSTNAME` (e.g. `NADAL-RAFAEL`) | `LASTNAME-FIRSTNAME-BIRTHYEAR` (e.g. `SINNER-JANNIK-2001`) |
+| Match ID example | `ATP\|2026\|INDIAN-WELLS\|R32\|NADAL-RAFAEL\|SINNER-JANNIK` | Includes birth year on each player |
+| Tournament year in examples | 2026 | 2025 |
+| ESPN player key | Player slug (`novak-djokovic`) | Player name (`Jannik Sinner`) |
+| Sackmann player key | Integer `player_id` (`104925`) | Player name |
+| Historical backfill | Before 2025 out of scope | Focus on 2025+; deep history out of scope |
+| Birth year | Not required for the ID | Required; may need ATP/WTA or Sackmann |
 
-## Part 1: Universal Tournament ID System
+Until those choices are confirmed, treat tournament IDs as `TOUR|YEAR|SLUG` (both plans agree) and treat player/match formats as undecided.
 
-### Overview
+## Goal
 
-Create a unified tournament identification system using the format `TOUR|YEAR|SLUG` (e.g., `ATP|2025|INDIAN-WELLS`) to reliably match tournaments across all data sources: api-tennis, ESPN, Sackmann, and future integrations like The Odds API.
+Give tournaments, players, and matches stable IDs so api-tennis, ESPN, Sackmann, and later sources can join without fuzzy name matching.
 
-### Current State (Research Findings)
+Both plans described the current match key as:
 
-**Database Tables:**
-- `tournaments` - 130+ seeded tournaments with `slug`, `name`, `tour`, `category`
-- `tournament_aliases` - Maps variant names to canonical slugs (e.g., "BNP Paribas Open" → "indian-wells")
-- `draw_matches` - Uses `tournament_key` (api-tennis integer) + `tournament_name`
-
-**Current ID Systems:**
-| Source | ID Format | Example |
-|--------|-----------|---------|
-| api-tennis | Integer key | `2659` |
-| ESPN | Numeric ID | Not stored |
-| Sackmann | `tourney_name` string | `Indian Wells` |
-| Internal DB | Serial `tournament_id` | `1`, `2`, `3`... |
-
-**Key Files:**
-- `tennis-oracle/agent/tournament_data.py` - Tournament seeding, aliases
-- `tennis-oracle/agent/espn_ingest.py` - ESPN scraping with TOURNAMENT_NAME_MAP
-- `tennis-oracle/agent/sackmann.py` - Historical data import
-- `swingtree/netlify/functions/draw.ts` - Draw API using slugs
-
-### Current Match Key Format
 ```
 {tournament_key}_{round}_{sorted_player1}_{sorted_player2}
 Example: 2659_R32_nadal_sinner
 ```
 
-### Proposed Universal Tournament ID Format
+Problems recorded: api-tennis integer keys are not portable; player tokens are lowercase slugs; no year on the key.
+
+## Current state recorded in the source plans
+
+These table and file notes come from the March 2025 / 2026 plans. Re-verify against the live database and tennis-oracle before migrating.
+
+- `tournaments` — plans said 130+ seeded rows with `slug`, `name`, `tour`, `category`
+- `tournament_aliases` — variant names to canonical slugs (example given: “BNP Paribas Open” → `indian-wells`)
+- `draw_matches` — `tournament_key` (api-tennis integer) + `tournament_name`
+- `players` — `player_id`, `name`; identity plan also listed `tour`, `player_elo`, `player_disruption_scores`
+- `prediction_log` — player names as strings
+
+| Source | Tournament key (plans) | Player key (plans disagreed) |
+|--------|------------------------|------------------------------|
+| api-tennis | Integer, e.g. `2659` | Integer, e.g. `12345` |
+| ESPN | Numeric ID, “not stored” | Name or slug |
+| Sackmann | `tourney_name`, e.g. `Indian Wells` | Name or integer `player_id` |
+| Internal DB | Serial `tournament_id` | Serial `player_id` |
+
+Name-variation issues recorded: diacritics (`Świątek` / `Swiatek`), abbreviations (`A.` / `Alexander`), hyphenated surnames, marriage name changes, Jr/Sr suffixes.
+
+## Tournament IDs
+
+Format agreed by both plans:
 
 ```
 TOUR|YEAR|SLUG
 ```
 
-**Examples:**
-- `ATP|2026|INDIAN-WELLS`
-- `WTA|2026|MIAMI-OPEN`
-- `ATP|2025|AUSTRALIAN-OPEN`
+Examples used in the plans: `ATP|2026|INDIAN-WELLS`, `WTA|2026|MIAMI-OPEN`, `ATP|2025|AUSTRALIAN-OPEN`.
 
-**Benefits:**
-1. Human-readable and debuggable
-2. Year-aware for historical data
-3. Tour-scoped to handle ATP/WTA events at same venue
-4. Matches existing slug infrastructure
+Proposed schema (additive):
 
-### Tournament Implementation Phases
-
-#### Phase T1: Database Schema Migration
-
-**File:** `tennis-oracle/agent/tournament_data.py`
-
-Add new column to `tournaments` table:
 ```sql
 ALTER TABLE tournaments
 ADD COLUMN universal_id VARCHAR(100) UNIQUE;
 
--- Backfill existing tournaments
-UPDATE tournaments
-SET universal_id = UPPER(tour) || '|' || EXTRACT(YEAR FROM CURRENT_DATE) || '|' || UPPER(slug);
-```
-
-Add mapping table for external IDs:
-```sql
 CREATE TABLE tournament_external_ids (
     id SERIAL PRIMARY KEY,
     universal_id VARCHAR(100) REFERENCES tournaments(universal_id),
-    source VARCHAR(50) NOT NULL,  -- 'api-tennis', 'espn', 'sackmann', 'odds-api'
+    source VARCHAR(50) NOT NULL,
     external_id VARCHAR(100) NOT NULL,
+    created_at TIMESTAMP DEFAULT NOW(),
     UNIQUE(source, external_id)
 );
-```
 
-#### Phase T2: Update draw_matches Table
-
-```sql
 ALTER TABLE draw_matches
 ADD COLUMN universal_tournament_id VARCHAR(100);
-
-CREATE INDEX idx_draw_matches_universal_id ON draw_matches(universal_tournament_id);
 ```
 
-#### Phase T3: Modify Match Key Format
+Resolver sketched for `tennis-oracle/agent/tournament_resolver.py`: resolve `(source, identifier, year)` to `universal_id`; reverse-lookup external IDs; fall back to alias then fuzzy match.
 
-**Current:** `{api_tennis_key}_{round}_{players}`
-**New:** `{universal_tournament_id}|{round}|{sorted_players}`
+Key files named in the plans: `tennis-oracle/agent/tournament_data.py`, `espn_ingest.py`, `sackmann.py`, and this repo’s `netlify/functions/draw.ts`.
 
-**Example:** `ATP|2026|INDIAN-WELLS|R32|NADAL|SINNER`
+## Player IDs
 
-#### Phase T4: Tournament Resolution Service
+Shared rules from the identity plan: uppercase ASCII, diacritics normalized, hyphenated surnames preserved, no Jr/Sr/III, common first name rather than legal name.
 
-**New file:** `tennis-oracle/agent/tournament_resolver.py`
+Birth year remains the open choice (see disagreements). The ID-system plan added `players.birth_year` and used `0000` when birth year was missing.
 
-```python
-class TournamentResolver:
-    def resolve(self, source: str, identifier: str, year: int = None) -> str:
-        """
-        Resolve any tournament identifier to universal_id.
+Proposed schema:
 
-        Args:
-            source: 'api-tennis', 'espn', 'sackmann', 'name'
-            identifier: The source-specific ID or name
-            year: Optional year for historical data
-
-        Returns:
-            Universal tournament ID (e.g., 'ATP|2026|INDIAN-WELLS')
-        """
-        # Check external_ids table first
-        # Fall back to alias matching
-        # Use fuzzy matching as last resort
-```
-
----
-
-## Part 2: Universal Player ID System
-
-### Overview
-
-Create a unified player identification system using the format `LASTNAME-FIRSTNAME` (e.g., `NADAL-RAFAEL`) to reliably match players across all data sources regardless of name spelling variations, nicknames, or source-specific formatting.
-
-### Current State
-
-**Database Tables:**
-- `players` - Player records with `player_id`, `name`, `tour`
-- `player_elo` - ELO ratings keyed by `player_id`
-- `player_disruption_scores` - Disruption cache keyed by `player_id` + `tour`
-- `prediction_log` - Uses `player_a_name`, `player_b_name` (string matching)
-- `draw_matches` - Uses `player_a_id`, `player_b_id` (api-tennis IDs)
-
-**Current ID Systems:**
-| Source | ID Format | Example |
-|--------|-----------|---------|
-| api-tennis | Integer key | `12345` |
-| ESPN | Player slug | `novak-djokovic` |
-| Sackmann | `player_id` integer | `104925` |
-| Internal DB | Serial `player_id` | `1`, `2`, `3`... |
-| WTA | `player_id` string | `wta123456` |
-
-**Name Variation Examples:**
-| Player | api-tennis | ESPN | Sackmann |
-|--------|------------|------|----------|
-| Novak Djokovic | "N. Djokovic" | "Novak Djokovic" | "Novak Djokovic" |
-| Alexander Zverev | "A. Zverev" | "Alexander Zverev" | "Alexander Zverev" |
-| Iga Świątek | "I. Swiatek" | "Iga Swiatek" | "Iga Swiatek" |
-
-**Key Challenges:**
-- Diacritics/accents: Świątek vs Swiatek
-- Name abbreviations: "A." vs "Alexander"
-- Hyphenated names: "Auger-Aliassime" vs "Auger Aliassime"
-- Name changes (marriage): "Elina Svitolina" → may vary
-- Jr/Sr suffixes: "Carlos Alcaraz" vs "Carlos Alcaraz Garfia"
-
-### Proposed Universal Player ID Format
-
-```
-LASTNAME-FIRSTNAME
-```
-
-**Format Rules:**
-1. All uppercase ASCII (diacritics normalized)
-2. Hyphenated last names preserved: `AUGER-ALIASSIME-FELIX`
-3. Spaces converted to hyphens
-4. No suffixes (Jr, Sr, III)
-5. First name uses common/known name, not legal name
-
-**Examples:**
-- `NADAL-RAFAEL`
-- `DJOKOVIC-NOVAK`
-- `SWIATEK-IGA`
-- `AUGER-ALIASSIME-FELIX`
-- `SINNER-JANNIK`
-
-### Player Implementation Phases
-
-#### Phase P1: Database Schema
-
-Add new column and mapping table:
 ```sql
--- Add universal_id to players table
 ALTER TABLE players
 ADD COLUMN universal_id VARCHAR(100) UNIQUE;
 
--- Create alias/mapping table for name variations
 CREATE TABLE player_aliases (
     id SERIAL PRIMARY KEY,
     universal_id VARCHAR(100) NOT NULL,
-    alias_name VARCHAR(200) NOT NULL,  -- The variant name
-    source VARCHAR(50),                  -- Where this variant comes from
+    alias_name VARCHAR(200) NOT NULL,
+    source VARCHAR(50),
     UNIQUE(alias_name, source)
 );
 
-CREATE INDEX idx_player_aliases_name ON player_aliases(alias_name);
-CREATE INDEX idx_player_aliases_universal ON player_aliases(universal_id);
-
--- External ID mapping (like tournaments)
 CREATE TABLE player_external_ids (
     id SERIAL PRIMARY KEY,
     universal_id VARCHAR(100) NOT NULL,
-    source VARCHAR(50) NOT NULL,  -- 'api-tennis', 'espn', 'sackmann', 'wta'
+    source VARCHAR(50) NOT NULL,
     external_id VARCHAR(100) NOT NULL,
     UNIQUE(source, external_id)
 );
 ```
 
-#### Phase P2: Player Resolution Service
+Resolver sketched for `tennis-oracle/agent/player_resolver.py`: external ID, then alias, then normalized name, then fuzzy match. The identity plan also sketched seeding top ATP/WTA players with aliases.
 
-**New file:** `tennis-oracle/agent/player_resolver.py`
+Name normalization cases recorded: `Jannik Sinner`, `J. Sinner`, `SINNER J.`, `Sinner, Jannik`.
 
-```python
-import unicodedata
-import re
+## Match IDs
 
-class PlayerResolver:
-    def normalize_name(self, name: str) -> str:
-        """
-        Normalize a player name to universal_id format.
-
-        "Iga Świątek" → "SWIATEK-IGA"
-        "N. Djokovic" → needs lookup (ambiguous first name)
-        """
-        # Remove diacritics
-        normalized = unicodedata.normalize('NFKD', name)
-        ascii_name = normalized.encode('ASCII', 'ignore').decode('ASCII')
-
-        # Split into parts, handle "LAST, FIRST" vs "FIRST LAST"
-        # Return LASTNAME-FIRSTNAME format
-
-    def resolve(self, name: str, source: str = None) -> str:
-        """
-        Resolve any player name/ID to universal_id.
-
-        Args:
-            name: Player name or external ID
-            source: Optional source hint ('api-tennis', 'espn', etc.)
-
-        Returns:
-            Universal player ID (e.g., 'NADAL-RAFAEL')
-        """
-        # 1. Check player_external_ids if source provided
-        # 2. Check player_aliases for exact match
-        # 3. Try normalize_name() and lookup
-        # 4. Fuzzy match as last resort
-
-    def get_display_name(self, universal_id: str) -> str:
-        """
-        Get the display name for a universal_id.
-
-        'NADAL-RAFAEL' → 'Rafael Nadal'
-        """
-```
-
-#### Phase P3: Seed Initial Player Data
-
-```python
-# Core player seeding with known aliases
-PLAYER_SEEDS = {
-    'NADAL-RAFAEL': {
-        'display_name': 'Rafael Nadal',
-        'tour': 'ATP',
-        'aliases': ['R. Nadal', 'Rafa Nadal', 'Rafael Nadal Parera'],
-        'external_ids': {
-            'api-tennis': '12345',
-            'sackmann': '104745'
-        }
-    },
-    'DJOKOVIC-NOVAK': {
-        'display_name': 'Novak Djokovic',
-        'tour': 'ATP',
-        'aliases': ['N. Djokovic', 'Nole'],
-        'external_ids': {
-            'api-tennis': '12346',
-            'sackmann': '104925'
-        }
-    },
-    # ... top 100 ATP + top 100 WTA
-}
-```
-
-#### Phase P4: Update Data Pipelines
-
-**Prediction pipeline:**
-- Resolve player names to `universal_id` before matching
-- Store `universal_id` alongside display names in `prediction_log`
-
-**Draw sync:**
-- Map api-tennis player IDs to `universal_id`
-- Store both for backward compatibility
-
-**ELO calculations:**
-- Key by `universal_id` instead of source-specific ID
-- Enables cross-source ELO history
-
-#### Phase P5: Update Disruption Worker
-
-```python
-# Current: keyed by player_id + tour
-# New: keyed by universal_id
-
-ALTER TABLE player_disruption_scores
-ADD COLUMN universal_player_id VARCHAR(100);
-
-CREATE INDEX idx_disruption_universal ON player_disruption_scores(universal_player_id);
-```
-
----
-
-## Combined Match Key Format
-
-After both systems are implemented:
+Compose after tournament and player IDs exist. Sort player IDs alphabetically.
 
 ```
 {tournament_universal_id}|{round}|{player1_universal_id}|{player2_universal_id}
 ```
 
-**Example:**
+Example shape (player format still open):
+
 ```
-ATP|2026|INDIAN-WELLS|R32|NADAL-RAFAEL|SINNER-JANNIK
+ATP|2026|INDIAN-WELLS|R32|<player>|<player>
 ```
 
-**Benefits:**
-- Completely source-agnostic
-- Human-readable for debugging
-- Stable across data source changes
-- Enables reliable joins across all tables
+The ID-system plan added `universal_match_id` on `draw_matches` and `prediction_log`, plus a `MatchIdBuilder` in `tennis-oracle/agent/match_id_builder.py`. Join goal:
 
----
+```sql
+SELECT dm.*, pl.*
+FROM draw_matches dm
+LEFT JOIN prediction_log pl ON dm.universal_match_id = pl.universal_match_id
+```
 
-## Migration Strategy
+Ingest sketch from the ID-system plan: api-tennis `tournament_key` + abbreviated names → tournament resolver → player resolver → match ID → write universal columns on `draw_matches`.
 
-1. **Add columns** - Non-breaking, additive changes
-2. **Backfill data** - Populate universal_ids for existing records
-3. **Dual-write** - Write both old and new IDs during transition
-4. **Update reads** - Migrate queries to use universal_id
-5. **Remove old columns** - After verification period (optional)
+## Implementation order
 
-**Backward Compatibility:**
-- Old match keys continue to work during transition
-- New match keys coexist with old
-- Gradual rollout starting with new tournaments/matches
+1. Confirm player-ID format, year scope, and source-key inventory against live data.
+2. Additive schema: universal columns, external ID tables, alias table, indexes.
+3. Resolvers in tennis-oracle; dual-write old and new IDs.
+4. Update ingest (`draw_sync`), prediction writes, and reconcile to populate universal IDs.
+5. Update this repo’s `draw.ts`, `ticker.ts`, and `results.ts` joins once IDs are populated.
+6. Backfill, then switch reads, then deprecate old keys after a verification period.
 
----
+The identity plan recommended tournaments first, then players. The ID-system plan treated all three entity types as one rollout.
 
-## Out of Scope (For Now)
+## Migration and verification
 
-- **The Odds API integration** - Design accommodates future addition
-- **Historical backfill before 2025** - Focus on current/future data
-- **UI changes** - No user-facing ID display
-- **Doubles players** - Singles only initially
+Both plans: additive columns first, dual-write, backfill, migrate queries, optional later drop of old columns. Old match keys keep working during transition.
 
----
+Verification recorded: resolver unit tests; pipeline tests from api-tennis ingest through ticker/draw; Pedigree/Results still consistent; historical rows still reachable.
 
-## Verification Plan
+## Out of scope in the source plans
 
-### Tournament System
-1. Create tournament with universal_id
-2. Sync draw from api-tennis
-3. Verify match keys use new format
-4. Check ticker displays correctly
+- The Odds API (design should leave room for it)
+- User-facing display of universal IDs
+- Doubles (identity plan: singles only)
+- Deep historical backfill before the chosen year cutoff
 
-### Player System
-1. Resolve player from multiple sources
-2. Verify same universal_id returned
-3. Check prediction pipeline uses correct IDs
-4. Verify disruption scores keyed correctly
+## Risk
 
-### Integration Test
-Full pipeline: api-tennis sync → prediction → ticker → draw display
+Identity plan: medium. ID-system plan: medium-high, mainly because player birth year may be missing. Mitigations recorded: phased dual-write, keep fuzzy fallback in resolvers, additive changes first.
 
----
+## Resume prompt
 
-## Estimated Impact
+```
+Implement the universal identity plan in docs/UNIVERSAL_IDENTITY_PLAN.md.
 
-**Files to modify:**
-- 5-6 Python files in tennis-oracle
-- 3-4 TypeScript files in swingtree
-- 2 new Python modules (TournamentResolver, PlayerResolver)
-- Database migrations
-
-**Risk:** Medium - Changes touch core data model but can be done incrementally with backward compatibility.
-
-**Dependencies:**
-- Tournament system should be implemented first (simpler)
-- Player system builds on tournament patterns
+Confirm the open choices first: player ID with or without birth year,
+year scope, and current source keys. Then add resolvers, mapping tables,
+and dual-write universal IDs for tournaments, players, and matches.
+Keep backward compatibility until reads have been migrated and verified.
+```

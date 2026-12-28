@@ -7,6 +7,8 @@ description: Verify swingtree locally after a change. Use when checking lint, ty
 
 Run the standard checks, then exercise the flows the change can affect. Do not re-enable the paused Netlify scheduled functions while Railway Postgres, tennis-oracle, or api-tennis.com are offline.
 
+Endpoint auth inventory: [`docs/SECURITY.md`](../../../docs/SECURITY.md). Product flows: [`docs/PRODUCT.md`](../../../docs/PRODUCT.md).
+
 ## Standard local commands
 
 ```bash
