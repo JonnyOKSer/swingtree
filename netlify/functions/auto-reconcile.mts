@@ -237,7 +237,8 @@ export const handler: Handler = async (event) => {
   }
 }
 
+// PAUSED Dec 2026 — restore for January 2027 bring-up:
 // Netlify scheduled function config - runs every 10 minutes
-export const config = {
-  schedule: '*/10 * * * *'
-}
+// export const config = {
+//   schedule: '*/10 * * * *'
+// }
